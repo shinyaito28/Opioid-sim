@@ -1,5 +1,13 @@
 import {MAX_SIM_MINUTES} from './validation.js';
 
+// Keep an added or rescheduled condition in view, even after a manual zoom or fit.
+// An in-view entry preserves the manual bounds; the end itself needs forecast
+// time so an infusion (or the effect-site response to a bolus) can be seen.
+export function rangeForEvent(range,time,manualRange=false) {
+  if(manualRange&&time>=range.start&&time<range.end)return range;
+  return {start:Math.min(range.start,time),end:Math.min(MAX_SIM_MINUTES,Math.max(range.end,time+30))};
+}
+
 // These are view bounds in the existing case clock, never a new clock origin.
 export function fitGraphRange(events,drug) {
   const records=events.filter(event=>event.drug===drug);

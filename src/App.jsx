@@ -19,7 +19,7 @@ import {estimateGrowth} from './lib/growth.js';
 import {graphSampleStart} from './lib/graphContext.js';
 import {scrollApplicationBy} from './lib/appViewport.js';
 import {newCaseWithArchive} from './lib/caseDraft.js';
-import {fitGraphRange} from './lib/graphFit.js';
+import {fitGraphRange,rangeForEvent} from './lib/graphFit.js';
 
 function freshCase() {
   const now=new Date(),start=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
@@ -101,14 +101,20 @@ export default function App() {
   const report=error=>setInputError(({RATE_COLLISION:'simpleRateCollision',LEGACY_STREAMS:'simpleLegacyStreams'})[error.code]||'invalidInput');
   const add=d=>{
     try{const patch={events:upsertCondition(latest.current.events,condition(d,newEventId())),entryMinute:minute};
-      if(!latest.current.manualRange){patch.plotStart=Math.min(latest.current.plotStart,d.time);patch.simDuration=Math.min(1440,Math.max(latest.current.simDuration,d.time+30));}
+      const range=rangeForEvent({start:latest.current.plotStart,end:latest.current.simDuration},d.time,latest.current.manualRange);
+      patch.plotStart=range.start;patch.simDuration=range.end;
       return accept(patch);
     }catch(error){report(error);return false;}
   };
   const edit=(id,d,session)=>{
     const old=latest.current.events.find(e=>e.id===id);
     if(!old||old.drug!==d.drug||old.type!==d.type)return false;
-    try{return accept({events:upsertCondition(latest.current.events,editCondition(old,d,latest.current.patient.weight,convertToStandardUnit)),entryMinute:minute},'edit-'+session);}
+    try{const patch={events:upsertCondition(latest.current.events,editCondition(old,d,latest.current.patient.weight,convertToStandardUnit)),entryMinute:minute};
+      if(old.time!==d.time){
+        const range=rangeForEvent({start:latest.current.plotStart,end:latest.current.simDuration},d.time,latest.current.manualRange);
+        patch.plotStart=range.start;patch.simDuration=range.end;
+      }
+      return accept(patch,'edit-'+session);}
     catch(error){report(error);return false;}
   };
   const openEdit=e=>{if(e.type==='infusion'&&legacyStreams(latest.current.events,e.drug)){setInputError('simpleLegacyStreams');return;}
