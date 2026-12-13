@@ -12,7 +12,7 @@ test('new pump labels remain distinct after deletion and adoption of legacy reco
  events=events.filter(e=>e.id!=='a');events=startInfusion(events,infusion('c'),true);
  assert.deepEqual(infusionGroups(events).map(g=>g.label),['#2','#3']);
  const legacy=[{...infusion('old-a'),entryStatus:undefined},{...infusion('old-b'),entryStatus:undefined}];
- const adopted=applyInfusionAction(legacy,'old-a','change',infusion('new',0));
+ const adopted=applyInfusionAction(legacy,'old-a','change',infusion('new',1));
  const labels=infusionGroups(adopted).map(g=>g.label);assert.equal(new Set(labels).size,labels.length);
  assert(adopted.some(e=>e.id==='old-b' && e.seriesLabel===undefined));
 });

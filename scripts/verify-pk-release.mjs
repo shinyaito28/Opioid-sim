@@ -1,0 +1,67 @@
+import {createRequire} from 'node:module';
+import assert from 'node:assert/strict';
+import {preview} from 'vite';
+const {chromium}=createRequire(import.meta.url)('playwright');
+const live=process.argv.includes('--production');
+const server=live?null:await preview({preview:{host:'127.0.0.1',port:4183,open:false}});
+const base=live?'https://opioid-sim.vercel.app/':server.resolvedUrls.local[0];
+let browser;
+try {
+  browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||undefined});
+  for(const width of [390,1280]) {
+    const page=await browser.newPage({viewport:{width,height:844}});
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(8000);
+    const ui=id=>page.getByTestId(id);
+    const state=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('opioid_sim_data_v5')));
+    const drug=page.locator('.drug-select select');
+    const response=await page.goto(base);
+    assert.equal(response.status(),200);
+    await ui('calculation-version').waitFor();
+    assert.equal(await ui('calculation-version').innerText(),'rk4-pk-v2');
+    if(width===390)await ui('language-ja').click();
+    await drug.selectOption('Morphine');
+    const note=ui('model-Morphine');
+    assert.match(await note.locator('summary').innerText(),/Bouwmeester.*△/);
+    await note.locator('summary').click();
+    if(width===390)await note.getByText(/術後の0〜3歳/).waitFor();
+    await ui('dose-amount').fill('1');
+    await ui('dose-add').click();
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('opioid_sim_data_v5')).events.length===1);
+    await ui('patient-toggle').click();
+    await page.locator('.patient-grid input').first().fill('12');
+    await page.locator('.patient-done').click();
+    assert.match(await ui('model-change').innerText(),/Bouwmeester.*→ Mazoit/);
+    await ui('ce-delay').selectOption('heat');
+    await ui('index-panel').locator('summary').click();
+    await ui('index-panel').locator('table').waitFor();
+    await page.locator('details.advanced-panel').last().locator('summary').first().click();
+    await ui('compare-all').click();
+    const snapshot=await state();
+    assert.equal(snapshot.savedTraces.length,3);
+    assert.ok(snapshot.savedTraces.every(tr=>tr.data.some(p=>p.cp>0)));
+    assert.equal(snapshot.modelByDrug.Morphine,undefined);
+    await drug.selectOption('Propofol');
+    assert.equal(await ui('coadmin').isChecked(),false);
+    await ui('coadmin').check();
+    await page.reload();
+    await ui('coadmin').waitFor();
+    assert.equal(await ui('coadmin').isChecked(),true);
+    assert.equal((await state()).pkOptions.delay,'heat');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    const old={...snapshot,calculationVersion:'rk4-bae-table2-v1',modelByDrug:{Morphine:'Bouwmeester (2004) Pediatric'}};
+    delete old.pkOptions;
+    await page.evaluate(s=>localStorage.setItem('opioid_sim_data_v5',JSON.stringify(s)),old);
+    await page.reload();
+    await ui('legacy-notice').waitFor();
+    assert.equal(await ui('graph-model').inputValue(),old.modelByDrug.Morphine);
+    assert.deepEqual((await state()).events,old.events);
+    assert.deepEqual(errors,[]);
+    console.log('PASS',base,width,'rk4-pk-v2',await page.locator('script[type=module]').first().getAttribute('src'),'auto, flags, model change, index, comparison, reload, legacy case');
+    await page.context().close();
+  }
+} finally {
+  await browser?.close();
+  if(server)await new Promise(resolve=>server.httpServer.close(resolve));
+}

@@ -54,12 +54,12 @@ test('parallel same-drug IDs sum linearly and stop independently',()=>{
  const a=inf('a',0,60,5),b=inf('b',0,120,10),both=sim([a,b]),one=sim([a]),two=sim([b]);
  both.forEach((p,i)=>{close(p.cp,one[i].cp+two[i].cp,1e-10);close(p.ce,one[i].ce+two[i].ce,1e-10);});
 });
-test('UI rate change removes same-time overlap, truncates past and respects future changes',()=>{
+test('UI rate change rejects same-time overlap, truncates past and respects future changes',()=>{
  const a={...inf('a',0),isInfinite:true,seriesId:'default:Fentanyl'},future={...inf('future',20),seriesId:'default:Fentanyl'};
  const next=scheduleEvent([a,future],inf('b',10),true);
  assert.equal(next.find(e=>e.id==='a').duration,10);assert.equal(next.find(e=>e.id==='b').duration,10);
  assert.equal(next.find(e=>e.id==='future').time,20);
- assert.equal(scheduleEvent([a],inf('b',0),true).length,1);
+ assert.throws(()=>scheduleEvent([a],inf('b',0),true),e=>e.code==='PUMP_TIME_CONFLICT');
 });
 test('explicit parallel series survive rate changes; legacy edits replace only one ID',()=>{
  const a={...inf('a'),seriesId:'default:Fentanyl'},b={...inf('b'),parallel:true};

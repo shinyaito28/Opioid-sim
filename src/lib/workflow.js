@@ -29,6 +29,15 @@ export function activeInfusion(group, minute) {
   return group.records.filter(e => e.time <= minute && (e.isInfinite || minute < e.time + e.duration)).at(-1) || null;
 }
 
+// The card and its editor share the same timeline, even after a plan's time passes.
+export function pumpAtReference(group, minute) {
+  const records = eventsForCalculation(group.records, false).filter(e => e.time <= minute);
+  const current = activeInfusion({ records }, minute);
+  const source = records.findLast(e => e.rate > 0) ?? null;
+  const status = current?.rate > 0 ? 'entryRunning' : records.length ? 'entryStopped' : 'entryNotStarted';
+  return { current, source, status };
+}
+
 export function classifyEntry(event, status, reference) {
   finite(reference, 'entry reference', { min: -1440 });
   if (!['administered', 'planned'].includes(status)) throw new RangeError('Invalid entry status');

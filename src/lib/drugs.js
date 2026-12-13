@@ -2,163 +2,61 @@ import { finite, validatePatient, validateParams } from './validation.js';
 // Drug data, PK parameters, and unit-conversion helpers.
 // Pure data + pure functions — no React, no DOM, safe to import anywhere (incl. tests).
 
-// Therapeutic concentration windows per drug (ng/mL for mcg drugs, ng/mL for mg drugs too — display-side decides scaling).
-// analgesiaMin / analgesiaMax are the green band on the chart; respiratoryRisk (C50) is the red band & burden-index denominator.
-// Citation-verified (Phase 5-E) on 2026-04-27 against PubMed.
+// Legacy field names retained for compatibility. All levels are illustrative
+// comparison settings (ng/mL), not treatment, BIS or respiratory targets.
 export const THERAPEUTIC_RANGES = {
   'Fentanyl': {
-    // Analgesia 0.5-2.5 ng/mL: Bae J et al. Br J Anaesth 2020;125:976-985 (PMID:32861508).
-    // Resp C50 2.3 ng/mL: van Lemmen M et al. Anesthesiology 2025;143:1171-1183 (PMID:40773676)
-    //   — physiologic CO2-kinetics model gave 2.3±0.5 ng/mL; simpler model gave 7.5±1.3 ng/mL.
     analgesiaMin: 0.5,
     analgesiaMax: 2.5,
     respiratoryRisk: 2.3,
-    label: 'Analgesia (0.5-2.5) / Resp C50: 2.3'
   },
   'Remifentanil': {
-    // Phase 5-K-1 update: respiratoryRisk Ce50 verified from Babenco HD et al. Anesthesiology
-    // 2000;92:393-398 (PMID:10691225) — EC50 = 1.12 ng/mL for ventilatory depression in 8 healthy
-    // volunteers. Analgesic range 1-8 ng/mL spans postop PCA threshold up through TIVA surgical
-    // depths (Ce values in full text of Egan 1996, PMID:8638836; abstract-level numbers sparse).
-    // Old values (3.0-8.0 / 2.5) were textbook consensus. See therapeuticReferences.js.
     analgesiaMin: 1.0,
     analgesiaMax: 8.0,
     respiratoryRisk: 1.1,
-    label: 'Analgesia (1.0-8.0) / Resp C50: 1.1 (Babenco 2000)'
   },
   'Morphine': {
-    // Phase 5-K-1 update: analgesia 20-80 ng/mL from Owen 1985 PCA study (PMID:3156020) —
-    // patients defined MEAC of 20-40 ng/mL, max self-administered 82 ng/mL. Respiratory C50
-    // ~9 ng/mL from Dahan 2004 (PMID:15505457) integrated NONMEM analysis: potency parameter
-    // 32 nM ≈ 9 ng/mL morphine free base, supported by Romberg 2003 (PMID:14508308).
-    // Note: Dahan 2004 found analgesia and respiratory potency are essentially equal —
-    // therapeutic dosing routinely sits well above respiratory C50.
     analgesiaMin: 20,
     analgesiaMax: 80,
     respiratoryRisk: 10,
-    label: 'Analgesia (20-80) / Resp C50: ~9-10 (Dahan 2004)'
   },
   'Hydromorphone': {
-    // Phase 5-K-5: analgesiaMin 2.0 → 4.0 ng/mL, aligned with Olofsen 2026 BJA
-    // (PMID:41656122) direct analgesic potency measurement in the SAME 51 healthy
-    // volunteer cohort that produced respC50,Phys = 3.4 ng/mL. Olofsen Table 2:
-    // limit-temperature C1D = 4.4 ng/mL (IQR 3.4-5.5), VAS T50 C1D = 4.0 ng/mL
-    // (IQR 3.1-6.0). The previous 2.0 came from Coda 1997 morphine:HM = 5:1 PCA
-    // ratio extrapolation, which is inconsistent with Olofsen's direct data.
-    // Net effect: analgesiaMin (4.0) now sits ABOVE respC50 (3.4), correctly
-    // reflecting Olofsen's finding that HM analgesic and respiratory potencies
-    // are in essentially the same Ce range — therapeutic window is extremely
-    // narrow (clinically meaningful respiratory depression starts before
-    // adequate analgesia is reached on average).
-    // Phase 5-K-3: respiratoryRisk 1.0 → 3.4 ng/mL from Olofsen C50,Phys (direct,
-    // 50% depression of ventilatory controller output via NONMEM).
     analgesiaMin: 4.0,
     analgesiaMax: 8.0,
     respiratoryRisk: 3.4,
-    label: 'Analgesia (4.0-8.0) / Resp C50: 3.4 (Olofsen 2026)'
   },
   'Methadone': {
-    // Phase 5-K-1 update: analgesia Css50 ~290-359 ng/mL from Inturrisi 1987/1990
-    // (PMID:3829576, PMID:2188771) in cancer pain patients. Range 100-400 ng/mL covers
-    // typical chronic-pain titration. Respiratory C50 is INFERRED from sedation Css50
-    // (336 ng/mL ≈ analgesia Css50 in same paper) — no primary respiratory C50 paper with
-    // abstract-level numbers located. Provisional flag set in therapeuticReferences.js.
-    // Methadone individual variability is huge (Inturrisi range 40-1130 ng/mL) and QT
-    // prolongation is a separate non-Ce concern.
     analgesiaMin: 100,
     analgesiaMax: 400,
     respiratoryRisk: 400,
-    label: 'Analgesia (100-400) / Resp Ce ~400 (Inturrisi 1990, inferred)'
   },
   'Sufentanil': {
-    // Phase 5-K-1 update: MEAC 0.03 ng/mL from Lehmann 1991 (PMID:1674829) — explicitly
-    // stated minimum threshold for analgesia in postop PCA. Upper PCA range 0.5 ng/mL.
-    // Respiratory Ce50 ~0.5 ng/mL from Bailey 1990 (PMID:2136976) — abstract describes
-    // qualitative comparison vs fentanyl, numeric Ce50 in full text only.
     analgesiaMin: 0.03,
     analgesiaMax: 0.5,
     respiratoryRisk: 0.5,
-    label: 'Analgesia (0.03-0.5) / Resp C50 ~0.5 (Lehmann 1991, Bailey 1990)'
   },
   'Propofol': {
-    // Sedative — therapeutic effect-site Ce typically 1.5-4.5 mcg/mL for sedation
-    // and 3-5 mcg/mL for GA maintenance (BIS 40-60). Sources for the band:
-    //   Schnider TW et al. Anesthesiology 1999;90:1502-16  — Ce50 BIS ≈ 2.5 mcg/mL
-    //   Vuyk J  et al. Br J Anaesth 1995;75:223-9          — BIS 50 Ce ~3.4 mcg/mL
-    //   Eleveld DJ et al. Br J Anaesth 2018;120:942-59     — general-purpose PK/PD
-    //                                                         model used in this app
-    //                                                         (TIVA maintenance Ce
-    //                                                         2.5-4.5 mcg/mL typical)
-    // Phase 5-M-1: bisTarget values are now stored in **ng/mL** (matching the
-    // internal simulation unit). The chart display layer divides by chartDisplay
-    // .divisor (1000 for Propofol) at render time to show "3.00-5.00 mcg/mL".
-    // The previous value pair {3.0, 5.0} was implicitly in mcg/mL and collapsed
-    // the BIS band to y=3-5 ng/mL on the chart, far below the actual Cp range.
-    bisTarget: { min: 3000, max: 5000 }, // ng/mL = 3-5 mcg/mL Ce (BIS 40-60, GA maintenance)
-    label: 'BIS 40-60 @ Ce 3-5 mcg/mL (Schnider/Eleveld)'
+    bisTarget: { min: 3000, max: 5000 },
   },
   'Ketamine': {
-    // Sedative — S-ketamine PK only (Noppers I et al. Anesthesiology 2011;114:1435-45,
-    // PMC3560924 open access). Racemic ketamine PK is intentionally NOT implemented; the
-    // S-ketamine plasma concentrations shown here should not be interpreted as total
-    // racemic ketamine. ke0 is intentionally not implemented because PD endpoints
-    // (analgesia, sedation, dissociation, EEG, hemodynamics) have endpoint-specific
-    // concentration-effect relationships and no single ke0 captures all clinical effects
-    // (Sigtermans 2009 Pain CRPS infusion, Olofsen 2012 Anesthesiology, Noppers 2011 use
-    // sigmoid Emax linked directly to plasma — no effect-site delay assumed).
-    //
-    // Single experimental reference line at C50 = 375 ng/mL — heat-pain endpoint used in
-    // Noppers 2011 simulations (Sigtermans/Noppers anchor). Drawn as a labelled horizontal
-    // line (not a band) to communicate that this is an experimental analgesia anchor, not
-    // a sedation/anesthesia threshold.
     experimentalReferenceLine: {
       value: 375,
       labelKey: 'ketamineHeatPainRef'
     },
     disabledCe: { reasonKey: 'sedationCeUnavailableReason' },
     contextWarningKey: 'ketamineContextWarning',
-    label: 'S-ketamine Cp only — Noppers 2011 (heat-pain ref 375 ng/mL)'
   },
   'Remimazolam': {
-    // Sedative — 3-comp + effect-site model from Eleveld DJ et al. Br J Anaesth 2025
-    // (PMC12597572, open access). The Eleveld 2025 model is a pooled analysis of 20
-    // studies including Schüttler J et al. Anesthesiology 2020;132:636-651 (PMID:31972655),
-    // so it represents the most comprehensive published Remimazolam PKPD parameters.
-    // CL/Vss values agree with Schüttler 2020 within reported variance (CL 1.12 vs 1.15
-    // L/min) so the simpler Eleveld model is used as primary citation.
-    //
-    // PD anchors verified from Eleveld 2025 PMC text (2026-04-29):
-    //   Ce50 MOAA/S ≤1: 0.182 mcg/mL  → light/moderate sedation transition
-    //   Ce50 BIS:        0.982 mcg/mL → general anesthesia depth
-    // bisTarget below represents the typical Ce range during GA maintenance with
-    // concomitant opioid (TIVA) — between MOAA/S and BIS Ce50.
-    // Phase 5-M-1: bisTarget moved to ng/mL units (was {0.4, 0.8} mcg/mL).
-    // 400-800 ng/mL = 0.4-0.8 mcg/mL Ce, sitting between Eleveld 2025 MOAA/S Ce50
-    // (0.182 mcg/mL = 182 ng/mL) and BIS Ce50 (0.982 mcg/mL = 982 ng/mL) — i.e.
-    // typical GA maintenance with concomitant opioid (TIVA).
-    bisTarget: { min: 400, max: 800 }, // ng/mL = 0.4-0.8 mcg/mL Ce (GA maintenance)
-    label: 'GA maintenance Ce 0.4-0.8 mcg/mL (Eleveld 2025)'
+    bisTarget: { min: 400, max: 800 },
   },
   'Dexmedetomidine': {
-    // Sedative — Hannivoort 2015 PK is plasma-only (no PD/effect-site model). The SedationChart
-    // therefore displays Cp by default and overlays Cp-based clinical sedation bands sourced from
-    // the Weerink 2017 review (PMC5511603, open access):
-    //   - 0.2-0.3 ng/mL: significant / rousable sedation
-    //   - >1.9 ng/mL: possible unarousable deep sedation
-    // ke0 is intentionally not included in the default model so the chart never implies a
-    // pharmacodynamic precision the source paper does not support.
     sedationBands: [
       { min: 0.2, max: 0.3, kind: 'light' },
-      { min: 1.9, max: 10,  kind: 'deep'  } // 10 ng/mL clamp — clinical Cp rarely exceeds this
+      { min: 1.9, max: 10,  kind: 'deep'  }
     ],
-    // Advanced/research-only ke0 from Colin et al. BJA 2017;119:200-210 (PMID:28854538) — MOAA/S
-    // sedation endpoint in healthy volunteers. Surfaces in SedationChart only when the user opts
-    // into the explicit Advanced toggle; the Ce line is then labelled as exploratory PKPD, not a
-    // clinical dosing target.
-    advancedKe0: 0.0428, // /min  →  t1/2,ke0 ≈ 16.2 min
+    advancedKe0: 0.0428,
     advancedKe0Source: 'Colin 2017 MOAA/S endpoint',
     contextWarningKey: 'dexContextWarning',
-    label: 'Sedation 0.2-0.3 (light) / >1.9 (deep) ng/mL — Weerink 2017'
   }
 };
 
@@ -295,7 +193,7 @@ const ELEVELD_THETA = {
   2:  25.5,    // V2 reference (L)
   3:  273,     // V3 reference (L)
   4:  1.79,    // CL reference, male (L/min)
-  5:  1.75,    // Q2 reference, arterial (L/min)
+  5:  1.75,    // Q2 coefficient before maturation, reference Q2 rounds to 1.83
   6:  1.11,    // Q3 reference (L/min)
   7:  0.191,   // residual error (not used in deterministic calc)
   8:  42.3,    // CL maturation E50 (weeks PMA)
@@ -314,19 +212,11 @@ const ELEVELD_THETA = {
 // Al-Sallami fat-free-mass equation, verbatim from Eleveld 2018's covariate model.
 // `gender` is 'male' | 'female'.
 const alSallamiFFM = (weight, height, age, gender) => {
-  if (!height || !weight) return weight;
-  if (age < 2) return weight * 0.82; // pediatric override (Source A's heuristic)
-  const bmi = weight / Math.pow(height / 100, 2);
-  if (gender === 'male') {
-    const t1 = (0.88 * 9270 * weight) / (6680 + 216 * bmi);
-    const t2 = (1 - 0.88) / (1 + Math.pow(age / 13.4, -12.7));
-    const t3 = 1.11 * weight - 128 * Math.pow(weight / height, 2);
-    return t1 + t2 * t3;
-  }
-  const t1 = (1.11 * 9270 * weight) / (8780 + 244 * bmi);
-  const t2 = (1 - 1.11) / (1 + Math.pow(age / 7.1, -1.1));
-  const t3 = 1.07 * weight - 148 * Math.pow(weight / height, 2);
-  return t1 + t2 * t3;
+  const bmi = weight / (height / 100) ** 2;
+  const factor = gender === 'male'
+    ? (0.88 + 0.12 / (1 + (age / 13.4) ** -12.7)) / (6680 + 216 * bmi)
+    : (1.11 - 0.11 / (1 + (age / 7.1) ** -1.1)) / (8780 + 244 * bmi);
+  return factor * 9270 * weight;
 };
 
 const fSigmoid = (x, e50, gamma) =>
@@ -335,10 +225,7 @@ const fAgeing = (rate, age, ageRef = 35) => Math.exp(rate * (age - ageRef));
 const fOpiates = (rate, age, opioidCoadmin) => (opioidCoadmin ? Math.exp(rate * age) : 1);
 
 // Compute Eleveld 2018 propofol PK parameters for a given patient.
-// `opioidCoadmin` defaults to true (Eleveld's reference condition with concomitant anaesthetic drugs);
-// `arterialSampling` defaults to true (TCI standard). Phase 5-G-1 hardcodes both — Phase 5-G-5
-// (Bouillon synergy) will derive opioidCoadmin from activeDrugs.
-const getEleveldPropofol = (patient, { opioidCoadmin = true, arterialSampling = true } = {}) => {
+const getEleveldPropofol = (patient, { opioidCoadmin = false, arterialSampling = true } = {}) => {
   const { age, weight, height, gender } = patient;
   const T = ELEVELD_THETA;
 
@@ -391,9 +278,23 @@ const getEleveldPropofol = (patient, { opioidCoadmin = true, arterialSampling = 
   return { V1, V2, V3, Cl, Q2, Q3, ke0 };
 };
 
-// 3-compartment + effect-site PK parameters keyed by (drug, model). Falls back to a benign
-// Reject invalid attributes/parameters; the caller pauses results and shows an error.
-export const getPKParameters = (drug, model, patient) => {
+// Ginsberg 1996 Table 2. Extrapolation can yield nonphysical volumes.
+// Keep the alternative weight-only model explicit in both calculation and UI.
+export function ginsbergVolumes({ weight, age }) {
+  const V1 = 0.43 * (weight - 19.8) + 5.8;
+  const V2 = 6.2 * (age - 6.4) + 34.4;
+  return { V1, V2, weightOnly: V1 <= 0 || V2 <= 0 };
+}
+
+// Olofsen 2026, Table 2. Delay sensitivity analysis only, not the full PD model.
+export const CE_HALF_LIVES = {
+  'Jeleazcov (2014) Adult': { heat: 45, ventilation: 132 },
+  'Mazoit (2007) Adult': { heat: 42.6, ventilation: 282 },
+};
+
+export const getPKParameters = (drug, model, patient, { opioidCoadmin = false, delay = 'legacy' } = {}) => {
+  if (!['legacy','heat','ventilation'].includes(delay)) throw new RangeError('Invalid delay');
+  if (typeof opioidCoadmin !== 'boolean') throw new TypeError('Invalid coadministration setting');
   const { age, weight, height, gender } = patient;
   validatePatient(patient);
   if (!AVAILABLE_MODELS[drug]?.includes(model)) throw new RangeError('Unknown drug/model');
@@ -426,8 +327,10 @@ export const getPKParameters = (drug, model, patient) => {
     } else if (model === 'Ginsberg (Pediatric)') {
       // Reference: Ginsberg B et al. Anesthesiology 1996;85:1268-1275. PMID:8968173.
       // "Pharmacokinetic model-driven infusion of fentanyl in children." Pediatric TCI.
-      params.V1 = 0.5 * weight; params.V2 = 1.8 * weight; params.V3 = 8.5 * weight;
-      params.Cl = 0.022 * weight; params.Q2 = 0.05 * weight; params.Q3 = 0.03 * weight;
+      const { V1, V2, weightOnly } = ginsbergVolumes(patient);
+      Object.assign(params, weightOnly
+        ? { V1: 0.32 * weight, V2: 1.49 * weight, Cl: 0.019 * weight, Q2: 0.036 * weight }
+        : { V1, V2, Cl: 0.01 * (weight - 19.8) + 0.35, Q2: 0.82 });
       params.ke0 = 0.16;
     } else if (model === 'Scott (Peds/Adult)') {
       // Reference: Scott JC et al. Anesthesiology 1985;62:234-241. PMID:3919613.
@@ -456,8 +359,12 @@ export const getPKParameters = (drug, model, patient) => {
     } else if (model === 'Rigby-Jones (Pediatric)') {
       // Reference: Rigby-Jones AE et al. Br J Anaesth 2007;99:252-261. PMID:17578905.
       // Pediatric ICU population PK after cardiac surgery.
-      params.V1 = 0.7 * weight; params.V2 = 1.0 * weight; params.V3 = 0.7 * weight;
-      params.Cl = 0.05 * weight; params.Q2 = 0.04 * weight; params.Q3 = 0.02 * weight;
+      // Typical child 10.5 kg. Assumed clearance exponent 3/4.
+      const scale = 10.5 * (weight / 10.5) ** 0.75;
+      params.V1 = 0.0917 * weight;
+      params.V2 = 0.141 * weight;
+      params.Cl = 0.0683 * scale;
+      params.Q2 = 0.080 * scale;
       params.ke0 = 0.9;
     }
   }
@@ -466,19 +373,14 @@ export const getPKParameters = (drug, model, patient) => {
     if (model === 'Bouwmeester (2004) Pediatric') {
       // Reference: Bouwmeester NJ et al. Br J Anaesth 2004;92:208-217. PMID:14722170.
       // 1-compartment model. Neonates / infants / young children.
-      // V = 136 * (W/70)
-      // Cl = 71 * (W/70)^0.75 * (AgeDays / (AgeDays + 88.3))
-      // TM50 = 88.3 days
-      const ageDays = age * 365;
+      // Parent only. Formation clearances plus other elimination, L/h to L/min.
+      const days = age * 365.25;
       const wRatio = weight / 70;
-      const matFactor = ageDays / (ageDays + 88.3);
-
-      params.V1 = 136.0 * wRatio;
-      params.V2 = 0; // 1-comp
-      params.V3 = 0;
-      params.Cl = (71.0 / 60) * (wRatio ** 0.75) * matFactor;
-      params.Q2 = 0;
-      params.Q3 = 0;
+      const remaining = 2 ** (-days / 88.3);
+      const m3g = 64.3 - (64.3 - 10.8) * remaining;
+      const m6g = 3.63 - (3.63 - 0.61) * remaining;
+      params.V1 = (136 - (136 - 83) * 2 ** (-days / 26)) * wRatio;
+      params.Cl = (m3g + m6g + 3.12) / 60 * wRatio ** 0.75;
       params.ke0 = 0.01; // Estimated
 
     } else if (model === 'Anand (2008) Neonate') {
@@ -525,13 +427,14 @@ export const getPKParameters = (drug, model, patient) => {
       // Reference: Jeleazcov C et al. Anesthesiology 2014;120:378-391. PMID:23958818.
       // Cardiac surgery patients; age covariate on Cl reflects elderly clearance reduction.
       const wRatio = weight / 70;
-      const ageFactor = Math.max(0.5, 1 - 0.01 * (age - 67));
-      params.V1 = 3.35 * wRatio;
+      // Jeleazcov et al., Supplemental Digital Content 1, Table S1 (p. 7).
+      // All six terms scale linearly with weight, including clearances.
+      params.V1 = 3.35 * wRatio * (1 - 0.028 * (age - 67));
       params.V2 = 13.9 * wRatio;
-      params.V3 = 145.0 * wRatio;
-      params.Cl = 1.01 * (wRatio ** 0.75) * ageFactor;
-      params.Q2 = 1.47 * (wRatio ** 0.75);
-      params.Q3 = 1.41 * (wRatio ** 0.75);
+      params.V3 = 145 * wRatio;
+      params.Cl = 1.01 * wRatio * (1 - 0.015 * (age - 67));
+      params.Q2 = 1.47 * wRatio;
+      params.Q3 = 1.41 * wRatio;
       params.ke0 = 0.02;
     } else if (model === 'Balyan (2020) Pediatric') {
       // Reference: Balyan R et al. Paediatr Anaesth 2020;30:1091-1101. PMID:32702184.
@@ -582,28 +485,17 @@ export const getPKParameters = (drug, model, patient) => {
   else if (drug === 'Sufentanil') {
     if (model === 'Gepts (1995) Adult') {
       // Reference: Gepts E et al. Anesthesiology 1995;83:1194-1204. PMID:8533912.
-      // "Linearity of pharmacokinetics and model estimation of sufentanil." Adult TCI standard.
-      // V1=14.2 L, V2=40.0 L, V3=217 L, Cl=0.94 L/min, Q2=1.9 L/min, Q3=1.1 L/min.
-      // ke0 not in original paper; 0.17 is the conventional TCI value (similar to Schnider/Minto range).
-      params.V1 = 14.2;
-      params.V2 = 40.0;
-      params.V3 = 217.0;
-      params.Cl = 0.94;
-      params.Q2 = 1.9;
-      params.Q3 = 1.1;
-      params.ke0 = 0.17; // Common TCI value (e.g. Schnider/Minto range equivalent)
+      // Reported log means. Effect-site delay is an external assumption.
+      Object.assign(params, { V1: 14.3, V2: 63.1, V3: 261.6, Cl: 0.92, Q2: 1.55, Q3: 0.33, ke0: 0.17 });
     } else if (model === 'Bartkowska-Sniatkowska (2016) PICU') {
       // Reference: Bartkowska-Sniatkowska A et al. J Clin Pharmacol 2016;56:109-115. PMID:26105145.
       // "Pharmacokinetics of sufentanil during long-term infusion in critically ill pediatric patients."
-      // 2-compartment population PK. V1=11.5 L/70kg, V2=40 L/70kg. Cl=19.5 L/h/70kg, Q=15.3 L/h/70kg.
-      // CL/Q converted to L/min by /60. ke0 estimated as 0.15 (peds adjacent to adult range).
+      // Publisher and PubMed disagree on Cl. Use publisher abstract provisionally, flagged in UI.
       const wRatio = weight / 70;
-      params.V1 = 11.5 * wRatio;
-      params.V2 = 40.0 * wRatio;
-      params.V3 = 0; // 2-comp
-      params.Cl = (19.5 / 60) * (wRatio ** 0.75);
-      params.Q2 = (15.3 / 60) * (wRatio ** 0.75);
-      params.Q3 = 0;
+      params.V1 = 7.90 * wRatio;
+      params.V2 = 481 * wRatio;
+      params.Cl = (45.3 / 60) * wRatio ** 0.75;
+      params.Q2 = (38.3 / 60) * wRatio ** 0.75;
       params.ke0 = 0.15;
     }
   }
@@ -611,25 +503,16 @@ export const getPKParameters = (drug, model, patient) => {
   else if (drug === 'Remimazolam') {
     // Reference: Eleveld DJ et al. Br J Anaesth 2025. PMC12597572 (open access).
     // "Development and analysis of a remimazolam pharmacokinetics and pharmacodynamics model."
-    // Three-compartment + effect-site model from a pooled analysis of 20 studies including
-    // Schüttler J et al. Anesthesiology 2020;132:636-651 (PMID:31972655). All numeric values
-    // verified directly from the Eleveld 2025 PMC full text on 2026-04-29.
-    //
-    // Reference subject: 70-kg adult; allometric exponent 1.0 for V, 0.75 for CL/Q (standard).
-    // ke0 = 0.298 /min selected as the MOAA/S endpoint (more clinically relevant for sedation
-    //   depth than the BIS endpoint ke0 = 0.145 /min, which is also reported in the paper).
-    // Ce50 anchors (not implemented here, see THERAPEUTIC_RANGES.bisTarget for the chart band):
-    //   MOAA/S Ce50 = 0.182 mcg/mL,  BIS Ce50 = 0.982 mcg/mL.
-    // Eleveld 2025 also reports covariate effects (female +16% CL, opioid -14% CL, age, hepatic,
-    // renal, ECMO) — not included here, future enhancement.
+    // Typical subject, no organ impairment or ECMO. MOAA/S delay only.
     const wRatio = weight / 70;
-    params.V1 = 4.31 * wRatio;
-    params.V2 = 12.3 * wRatio;
-    params.V3 = 18.6 * wRatio;
-    params.Cl = 1.12  * (wRatio ** 0.75);
-    params.Q2 = 1.45  * (wRatio ** 0.75);
-    params.Q3 = 0.298 * (wRatio ** 0.75);
-    params.ke0 = 0.298;
+    const female = Number(gender === 'female');
+    params.V1 = 4.30730 * wRatio;
+    params.V2 = 12.2994 * wRatio;
+    params.V3 = 18.6411 * wRatio * Math.exp(0.00730817 * (age - 35) + 0.287037 * female);
+    params.Cl = 1.11977 * wRatio ** 0.75 * Math.exp(0.162802 * female - 0.139340 * Number(opioidCoadmin));
+    params.Q2 = 1.45260 * wRatio ** 0.75;
+    params.Q3 = 0.297838 * (params.V3 / 18.6411) ** 0.75;
+    params.ke0 = 0.298269;
   }
   // --- KETAMINE ---
   else if (drug === 'Ketamine') {
@@ -688,7 +571,7 @@ export const getPKParameters = (drug, model, patient) => {
     if (model === 'Eleveld (2018) General-purpose') {
       // Eleveld DJ et al. Br J Anaesth 2018;120:942-959. PMID:29661412.
       // Full covariate model — see getEleveldPropofol() above for the equations and source notes.
-      const eleveld = getEleveldPropofol(patient);
+      const eleveld = getEleveldPropofol(patient, { opioidCoadmin });
       params.V1 = eleveld.V1;
       params.V2 = eleveld.V2;
       params.V3 = eleveld.V3;
@@ -699,6 +582,8 @@ export const getPKParameters = (drug, model, patient) => {
     }
   }
 
+  const halfLife = CE_HALF_LIVES[model]?.[delay];
+  if (halfLife) params.ke0 = Math.LN2 / halfLife;
   return validateParams(params);
 };
 

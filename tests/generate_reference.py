@@ -13,7 +13,7 @@ for case in cases:
  a[1,:2]=[q2/v1,-q2/v2] if v2 else [0,0]
  a[2,[0,2]]=[q3/v1,-q3/v3] if v3 else [0,0]
  a[3,[0,3]]=[ke/v1,-ke];a[0,4]=1
- scale=1 if case['drug']=='Fentanyl' else 1000
+ scale=1 if case['drug'] in ('Fentanyl','Sufentanil','Remifentanil') else 1000
  queue=[]
  for e in case['events']:
   if e['type']=='bolus':queue.append((e['time'],'bolus',e['id'],e['amount']*scale))
@@ -32,4 +32,4 @@ for case in cases:
   advance(t);points.append({'time':t,'cp':float(x[0]/v1),'ce':float(x[3])})
  case['expected']=points
 (root/'reference-fixtures.json').write_text(json.dumps({'method':'scipy.linalg.expm on augmented linear compartment equations, same PK parameters; synthetic only','cases':cases},indent=2))
-print('Generated 12 independent 4-drug fixtures')
+print('Generated',len(cases),'independent matrix exponential fixtures')

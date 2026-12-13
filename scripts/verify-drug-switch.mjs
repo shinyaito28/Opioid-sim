@@ -36,7 +36,7 @@ try {
     assert.deepEqual(selected.state.events,original.state.events);
     assert.equal(selected.state.drug,'Fentanyl');
     assert(selected.model.includes('Ginsberg'));
-    assert.equal(selected.y,'2.75 ng/mL');
+    assert.equal(selected.y,'1 ng/mL'); // Empty plot, comparison bands are opt-in.
     const hour=Number(await page.getByTestId('clock-hour').inputValue());
     await page.getByTestId('clock-hour').fill(String((hour+1)%24).padStart(2,'0'));
     await page.getByTestId('clock-hour').press('Tab');

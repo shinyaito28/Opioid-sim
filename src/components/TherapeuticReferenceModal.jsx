@@ -1,28 +1,28 @@
-import {useTranslation} from 'react-i18next';
-import {ExternalLink} from 'lucide-react';
-import {THERAPEUTIC_REFERENCES} from '../lib/therapeuticReferences';
 import ViewportDialog from './ViewportDialog';
+import { useTranslation } from 'react-i18next';
+import { describeModel } from '../lib/therapeuticReferences';
+import { AVAILABLE_MODELS } from '../lib/drugs';
 
-export default function TherapeuticReferenceModal({drug,open,onClose}) {
-  const {t,i18n}=useTranslation(),isJa=i18n.language==='ja',reference=THERAPEUTIC_REFERENCES[drug];
-  const citation=c=><article key={c.pmid} className="reference-citation">
-    <h4>{c.authors} ({c.year})</h4><p className="reference-journal">{c.journal} {c.volumePage}</p>
-    {isJa?<details className="reference-original"><summary>{t('originalCitationNotes')}</summary><p lang="en">{c.keyFindings}</p>{c.population&&<p lang="en">{c.population}</p>}</details>:
-      <><p>{c.keyFindings}</p>{c.population&&<p className="muted">{c.population}</p>}</>}
-    <div className="reference-links"><a href={c.url} target="_blank" rel="noopener noreferrer">{t('viewOnPubmed')} (PMID: {c.pmid}) <ExternalLink size={13} aria-hidden="true"/></a>
-      {c.confidence&&<span>{t('referenceConfidence',{level:t('confidence'+c.confidence)})}</span>}</div>
-  </article>;
+export default function TherapeuticReferenceModal({ drug, patient, model, open, onClose }) {
+  const { t, i18n } = useTranslation();
+  if(!open) return null;
   return <ViewportDialog open={open} onClose={onClose} t={t} width={600} testId="reference-dialog"
     title={t('entryDrug'+drug,{defaultValue:drug})+' · '+t('therapeuticReferenceTitle')}>
-    {!reference?<p className="muted">{t('noReferenceData')}</p>:<div className="reference-content">
-      <div className="reference-range"><h3>{t('appliedRange')}</h3>
-        <p>{t('referenceAnalgesia')} {reference.appliedRange.analgesiaMin}–{reference.appliedRange.analgesiaMax} ng/mL</p>
-        {reference.appliedRange.respiratoryRisk!=null&&<p>{t('referenceRespC50')} {reference.appliedRange.respiratoryRisk} ng/mL</p>}</div>
-      {reference.provisional&&<p className="reference-warning">{t('provisionalWarning')}</p>}
-      {(reference.summaryEn||reference.summaryJa)&&<section><h3>{t('summarySection')}</h3><p>{isJa?reference.summaryJa:reference.summaryEn}</p></section>}
-      {reference.analgesiaCitations?.length>0&&<section><h3>{t('analgesiaSection')}</h3>{reference.analgesiaCitations.map(citation)}</section>}
-      {reference.respiratoryRiskCitations?.length>0&&<section><h3>{t('respDepressionSection')}</h3>{reference.respiratoryRiskCitations.map(citation)}</section>}
-      {reference.caveats?.length>0&&<section><h3>{t('caveatsSection')}</h3><ul>{reference.caveats.map((c,index)=><li key={index}>{isJa?c.ja:c.en}</li>)}</ul></section>}
-    </div>}
+        <div className="text-sm text-slate-800 dark:text-slate-100 space-y-3">
+          <p>{t('bandHint')} {t('modelLimitNote')}</p>
+          {AVAILABLE_MODELS[drug].map(m => {
+            const info = describeModel(drug,m,patient,i18n.language.startsWith('ja'));
+            return <section key={m} className="border-t pt-2">
+              <b>{m === model && '● '}{info.name}</b>
+              {info.flag && <span className="ml-1 text-amber-700 dark:text-amber-300">△ {t(info.flag)}</span>}
+              <p>{info.note}</p>
+              {info.fallback && <p>{t('weightFallbackReason')}</p>}
+              {info.url && <a href={info.url} target="_blank" rel="noreferrer" className="underline">{t('viewLiteratureLabel')}</a>}
+            </section>;
+          })}
+          {['Morphine','Hydromorphone'].includes(drug) && <p>{t('delayHint')} <a className="underline" href="https://pubmed.ncbi.nlm.nih.gov/41656122/" target="_blank" rel="noreferrer">Olofsen 2026</a></p>}
+          {drug === 'Hydromorphone' && <a className="underline" href="https://cdn-links.lww.com/permalink/aln/b/aln_2015_10_07_jeleazcov_201409064_sdc1.pdf#page=7" target="_blank" rel="noreferrer">Jeleazcov · Table S1</a>}
+          {drug === 'Propofol' && <a className="underline" href="https://pubmed.ncbi.nlm.nih.gov/30032904/" target="_blank" rel="noreferrer">Eleveld · Corrigendum</a>}
+        </div>
   </ViewportDialog>;
 }

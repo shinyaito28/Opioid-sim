@@ -45,6 +45,8 @@ export function validateEvent(e) {
     positive: true
   });else {
     finite(e.rate, 'infusion rate');
+    if (e.isInfinite != null && typeof e.isInfinite !== 'boolean') throw new TypeError('Invalid infusion mode');
+    if (e.parallel != null && typeof e.parallel !== 'boolean') throw new TypeError('Invalid parallel flag');
     if (e.seriesId != null && (typeof e.seriesId !== 'string' || !e.seriesId)) throw new TypeError('Invalid infusion series');
     if (e.seriesLimit != null) {
       if (typeof e.seriesLimit.isInfinite !== 'boolean') throw new TypeError('Invalid series stop');

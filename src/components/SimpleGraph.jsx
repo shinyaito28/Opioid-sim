@@ -5,6 +5,7 @@ import { graphContext,graphDisplayRange } from '../lib/graphContext.js';
 import { DRUG_DISPLAY,DRUG_COLORS,AVAILABLE_MODELS } from '../lib/drugs.js';
 import {concentrationBand,suggestedYAxisMax,yAxisSlider,yAxisFromSlider} from '../lib/graphScale.js';
 import {doseMarkers,eventDescription,markerClock} from '../lib/doseMarkers.js';
+import {describeModel} from '../lib/therapeuticReferences.js';
 import DoseMarkerValues from './DoseMarkerValues';
 import {xAxisSlider,xAxisFromSlider} from '../lib/graphFit.js';
 
@@ -17,7 +18,7 @@ export default function SimpleGraph({data,drug,startTime,currentMinute,range,onR
   const context=graphContext({range:displayRange,startTime,currentMinute,events,drug});
   const chartData=useMemo(()=>data.map(p=>({...p,cp:p.cp/divisor,ce:p.ce==null?null:p.ce/divisor})),[data,divisor]);
   const band=concentrationBand(drug,thresholds,divisor);
-  const automaticMax=useMemo(()=>suggestedYAxisMax([...chartData,...savedTraces.flatMap(trace=>trace.data.map(p=>({ce:p.ce==null?null:p.ce/divisor})))],
+  const automaticMax=useMemo(()=>suggestedYAxisMax([...chartData,...savedTraces.flatMap(trace=>trace.data.map(p=>({ce:(p.ce??p.cp)/divisor})))],
     showRanges?band:null),[chartData,savedTraces,divisor,showRanges,band?.upper]);
   const [axisMax,setAxisMax]=useState(null),upper=axisMax??automaticMax,slider=yAxisSlider(automaticMax,axisMax);
   const clipped=axisMax!==null&&chartData.some(p=>p.time>=displayRange.start&&p.time<=displayRange.end&&(p.cp>upper||p.ce>upper));
@@ -28,13 +29,13 @@ export default function SimpleGraph({data,drug,startTime,currentMinute,range,onR
   const selectMarker=group=>{setSelectedMarker(group.events[0].id);const source=events.find(event=>event.id===group.events[0].sourceId);if(source)onSelectEvent?.(source);};
   return <section className="graph-panel" data-testid="simple-graph">
     <div className="graph-heading"><h2><span className="curve-legend"><i style={{borderColor:colors.cp}}/>Cp</span>
-      <span className="curve-legend"><i style={{borderColor:colors.ce}}/>Ce</span></h2><span className="muted">{display.unit}</span></div>
+      {chartData.some(p=>p.ce!=null)&&<span className="curve-legend"><i style={{borderColor:colors.ce}}/>Ce</span>}</h2><span className="muted">{display.unit}</span></div>
     <div className="graph-model">
       <label>{t('model')} <select aria-label={t('model')} data-testid="graph-model" value={modelChoice} onChange={e=>onModelChoice(e.target.value)}>
         <option value="auto">{t('graphAuto')}</option>
-        {AVAILABLE_MODELS[drug].map(value=><option key={value} value={value}>{value}</option>)}
+        {AVAILABLE_MODELS[drug].map(value=><option key={value} value={value}>{describeModel(drug,value,patient).name}</option>)}
       </select></label>
-      <span className="graph-used-model" data-testid="graph-used-model">{t('graphUsingModel',{model})}</span>
+      <span className="graph-used-model" data-testid="graph-used-model">{t('graphUsingModel',{model:describeModel(drug,model,patient).name})}</span>
     </div>
     {clipped&&<p className="graph-axis-note">{t('graphYClipped',{upper:axisMax,unit:display.unit})}</p>}
     {showRanges&&band&&<p className="graph-band-note" data-testid="graph-band-note"><i aria-hidden="true"/>{t(band.labelKey,{lower:band.lower,upper:band.upper,unit:display.unit})}</p>}
@@ -58,11 +59,11 @@ export default function SimpleGraph({data,drug,startTime,currentMinute,range,onR
             }
             return [value==null?'—':Number(value).toFixed(3)+' '+display.unit,name];
           }}/>
-        {showRanges&&band&&<ReferenceArea y1={band.lower} y2={band.upper} ifOverflow="hidden" fill="#10b981" fillOpacity={0.09}/>}
+        {showRanges&&band&&<ReferenceArea y1={band.lower} y2={band.upper} ifOverflow="hidden" fill="#64748b" fillOpacity={0.09}/>}
         <Line type="linear" dataKey="cp" name="Cp" stroke={colors.cp} strokeWidth={2} dot={false} isAnimationActive={false}/>
-        <Line type="linear" dataKey="ce" name="Ce" stroke={colors.ce} strokeWidth={2.5} dot={false} connectNulls={false} isAnimationActive={false}/>
+        {chartData.some(p=>p.ce!=null)&&<Line type="linear" dataKey="ce" name="Ce" stroke={colors.ce} strokeWidth={2.5} dot={false} connectNulls={false} isAnimationActive={false}/> }
         {savedTraces.map(trace=><Line key={trace.id} data={trace.data.map(p=>({...p,cp:p.cp/divisor,ce:p.ce==null?null:p.ce/divisor}))}
-          type="linear" dataKey="ce" name={trace.name} stroke={trace.color} strokeDasharray="5 3" dot={false} isAnimationActive={false}/>)}
+          type="linear" dataKey={trace.data.some(p=>p.ce!=null)?"ce":"cp"} name={trace.name} stroke={trace.color} strokeDasharray="5 3" dot={false} isAnimationActive={false}/>)}
         {currentMinute>=displayRange.start&&currentMinute<=displayRange.end&&<ReferenceLine x={currentMinute} stroke="#64748b" strokeDasharray="4 4"
           label={{value:t('now'),position:'insideTopRight',fontSize:11,fill:'#64748b'}}/>}
       </LineChart>

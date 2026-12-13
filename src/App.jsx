@@ -5,11 +5,15 @@ import SimpleDosePanel from './components/SimpleDosePanel';
 import SimpleHistory from './components/SimpleHistory';
 import SimpleGraph from './components/SimpleGraph';
 import TherapeuticReferenceModal from './components/TherapeuticReferenceModal';
-import {DRUG_COLORS,DRUG_DISPLAY,THERAPEUTIC_RANGES,getPKParameters,convertToStandardUnit} from './lib/drugs.js';
+import {THERAPEUTIC_RANGES,getPKParameters,convertToStandardUnit} from './lib/drugs.js';
 import {resolveModel,chooseModel,getModelRequirements} from './lib/modelSelection.js';
 import {processEvents,simulateConcentration} from './lib/simulation.js';
 import {validatePatient,validateDuration,newEventId,isValidPatient} from './lib/validation.js';
-import {CALCULATION_VERSION} from './lib/state.js';
+import ModelNotes from './components/ModelNotes';
+import ComparisonDetails from './components/ComparisonDetails';
+import {describeModel,hasCoadmin} from './lib/therapeuticReferences.js';
+import {CE_HALF_LIVES,AVAILABLE_MODELS} from './lib/drugs.js';
+import {CALCULATION_VERSION,DEFAULT_PK_OPTIONS} from './lib/state.js';
 import {elapsedMinutes,localDate} from './lib/clock.js';
 import {upsertCondition,deleteCondition,createInfusion,editCondition,validEntryMinute,legacyStreams} from './lib/simpleInput.js';
 import {BACKUP_KEY,LEGACY_KEY,readSimpleStorage,writeSimpleStorage,validateSimpleSnapshot,caseFingerprint} from './lib/simpleStorage.js';
@@ -23,14 +27,15 @@ import {fitGraphRange,rangeForEvent} from './lib/graphFit.js';
 
 function freshCase() {
   const now=new Date(),start=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
-  return {schemaVersion:5,calculationVersion:CALCULATION_VERSION,patient:{age:10,weight:30,height:138,gender:'male'},
+  return {schemaVersion:5,calculationVersion:CALCULATION_VERSION,pkOptions:DEFAULT_PK_OPTIONS,legacyNotice:false,patient:{age:10,weight:30,height:138,gender:'male'},
     drug:'Fentanyl',modelByDrug:{},events:[],simDuration:120,plotStart:0,manualRange:false,autoFillStats:false,
     therapeuticOverrides:{},savedTraces:[],savedScenarios:[],lastDoseByDrug:{},isClockMode:true,
     simSettings:{startTime:start,clockStartDate:localDate(now)},entryMinute:0,includePlanned:true};
 }
 function hydrate(data) {
   const defaults=freshCase(),d=validateSimpleSnapshot(data);
-  return {...defaults,...d,isClockMode:true,simSettings:{startTime:d.simSettings?.startTime??d.startTime??defaults.simSettings.startTime,
+  return {...defaults,...d,calculationVersion:CALCULATION_VERSION,pkOptions:d.pkOptions??DEFAULT_PK_OPTIONS,
+    legacyNotice:d.calculationVersion!==CALCULATION_VERSION||!!d.legacyNotice,isClockMode:true,simSettings:{startTime:d.simSettings?.startTime??d.startTime??defaults.simSettings.startTime,
     clockStartDate:d.simSettings?.clockStartDate??d.clockStartDate??defaults.simSettings.clockStartDate},
     entryMinute:validEntryMinute(d.entryMinute)?d.entryMinute:d.events.at(-1)?.time??0};
 }
@@ -38,7 +43,7 @@ function calculate(s) {
   validatePatient(s.patient);validateDuration(s.simDuration);
   const data=new Map(),params=new Map(),first=graphSampleStart({start:s.plotStart,end:s.simDuration},s.events);
   for(const drug of new Set([s.drug,...s.events.map(e=>e.drug)])) {
-    const p=getPKParameters(drug,resolveModel(drug,s.patient.age,s.modelByDrug),s.patient);
+    const p=getPKParameters(drug,resolveModel(drug,s.patient.age,s.modelByDrug),s.patient,s.pkOptions);
     params.set(drug,p);data.set(drug,simulateConcentration(processEvents(s.events.filter(e=>e.drug===drug),s.simDuration),p,s.simDuration,drug,first,true));
   }
   return {data,params};
@@ -48,8 +53,9 @@ export default function App() {
   const [state,setState]=useState(freshCase),[patientDraft,setPatientDraft]=useState(state.patient);
   const [storageReady,setStorageReady]=useState(false),[storageError,setStorageError]=useState(''),[inputError,setInputError]=useState('');
   const [now,setNow]=useState(()=>new Date()),[minute,setMinute]=useState(0),[editing,setEditing]=useState(null),[editSession,setEditSession]=useState(0);
-  const [showRanges,setShowRanges]=useState(true),[referenceOpen,setReferenceOpen]=useState(false),[showTraces,setShowTraces]=useState(false);
+  const [showRanges,setShowRanges]=useState(false),[referenceOpen,setReferenceOpen]=useState(false),[showTraces,setShowTraces]=useState(false);
   const [currentScenarioId,setCurrentScenarioId]=useState(null),[lastSavedAt,setLastSavedAt]=useState(null),[caseNotice,setCaseNotice]=useState(false);
+  const [modelChanges,setModelChanges]=useState([]);
   const [isDark,setIsDark]=useDarkMode();
   const history=useRef(createUndoHistory(state)),latest=useRef(state),nextSession=useRef(0),panelRef=useRef(null);
   const scenarioBaseline=useRef(null);
@@ -76,6 +82,14 @@ export default function App() {
   const computed=useMemo(()=>calculate(state),[state]);
   const accept=(patch,group=null)=>{
     try{const next=validateSimpleSnapshot({...latest.current,...patch});calculate(next);
+      const prev=latest.current;
+      if (patch.patient && prev.patient.age!==next.patient.age) {
+        const changes=[...new Set([next.drug,...next.events.map(e=>e.drug)])].filter(d=>!next.modelByDrug[d])
+          .map(drug=>({drug,from:resolveModel(drug,prev.patient.age),to:resolveModel(drug,next.patient.age)}))
+          .filter(c=>c.from!==c.to);
+        if(changes.length)setModelChanges(changes);
+      }
+      if(patch.modelByDrug)setModelChanges([]);
       history.current.update(next,group);latest.current=next;setState(next);setInputError('');return true;
     }catch(error){setInputError(({RATE_COLLISION:'simpleRateCollision',LEGACY_STREAMS:'simpleLegacyStreams'})[error.code]||'invalidInput');return false;}
   };
@@ -120,7 +134,7 @@ export default function App() {
   const openEdit=e=>{if(e.type==='infusion'&&legacyStreams(latest.current.events,e.drug)){setInputError('simpleLegacyStreams');return;}
     history.current.endGroup();setEditing(e.id);setEditSession(++nextSession.current);};
   const remove=id=>{try{if(accept({events:deleteCondition(latest.current.events,id)}))done();}catch(error){report(error);}};
-  const undo=direction=>{done();setCaseNotice(false);setEditSession(++nextSession.current);
+  const undo=direction=>{setModelChanges([]);done();setCaseNotice(false);setEditSession(++nextSession.current);
     const s=direction==='undo'?history.current.undo():history.current.redo();latest.current=s;setState(s);setPatientDraft(s.patient);setMinute(s.entryMinute??minute);setInputError('');setCurrentScenarioId(null);};
   const saveScenario=(id=null,name=null)=>{
     const data=validateSimpleSnapshot(latest.current);delete data.savedScenarios;delete data.savedTraces;
@@ -152,7 +166,26 @@ export default function App() {
     try{if(file.size>10*1024*1024)throw new Error();const payload=JSON.parse(await file.text());restore(payload.current??payload,false);}
     catch{setInputError('savedStateInvalid');}
   };
-  const visibleTraces=showTraces?state.savedTraces.filter(tr=>tr.drug===state.drug&&tr.calculationVersion===CALCULATION_VERSION):[];
+  const matchingTraces=state.savedTraces.filter(tr=>tr.drug===state.drug&&tr.calculationVersion===CALCULATION_VERSION);
+  const visibleTraces=showTraces?matchingTraces:[];
+  const prolongedFentanyl=state.events.some(e=>e.drug==='Fentanyl'&&e.type==='infusion'&&e.rate>0&&
+    Math.min(e.isInfinite?Infinity:e.duration,state.simDuration-e.time)>240);
+  const saveCurves=models=>{
+    try{
+      const {drug,patient,events,simDuration,plotStart,pkOptions}=state;
+      const proc=processEvents(events.filter(e=>e.drug===drug),simDuration);
+      const first=graphSampleStart({start:plotStart,end:simDuration},events);
+      const traces=models.map((m,index)=>{
+        const info=describeModel(drug,m,patient,false,prolongedFentanyl);
+        const condition=hasCoadmin(drug)?t(pkOptions.opioidCoadmin?'withOpioid':'withoutOpioid'):CE_HALF_LIVES[m]?t(pkOptions.delay):'';
+        const points=m===model?data:simulateConcentration(proc,getPKParameters(drug,m,patient,pkOptions),simDuration,drug,first,true);
+        const name=[t('entryDrug'+drug),info.name,info.flag&&'△ '+t(info.flag),patient.age+'y',patient.weight+'kg',condition].filter(Boolean).join(' · ');
+        return {id:newEventId(),name,drug,calculationVersion:CALCULATION_VERSION,data:structuredClone(points),
+          color:['#7c3aed','#0d9488','#ca8a04','#db2777'][(index+matchingTraces.length)%4]};
+      });
+      if(accept({savedTraces:[...state.savedTraces,...traces]}))setShowTraces(true);
+    }catch{setInputError('invalidInput');}
+  };
   return <div className="app-shell">
     <TopBar t={t} i18n={i18n} showRanges={showRanges} setShowRanges={setShowRanges} patient={patientDraft} setPatient={updatePatient}
       onPatientComplete={completePatient} autoFillStats={state.autoFillStats} setAutoFillStats={value=>{
@@ -174,8 +207,13 @@ export default function App() {
         patient={state.patient} patientValid={isValidPatient(patientDraft)&&JSON.stringify(patientDraft)===JSON.stringify(state.patient)}
         events={state.events} minute={minute} onMinute={setMinute} startTime={start} onNow={entryNow}
         editingEvent={null} editSession={editSession} onAdd={add} onEdit={edit} onDone={done} t={t}/></div>
-      {(model.includes('Scaled')||(state.drug==='Hydromorphone'&&model==='Standard (Adult)'))&&<p className="muted">{t('unsourcedModelNote')}</p>}
-      {state.patient.age<12&&(model.includes('Adult')||model.includes('General-purpose'))&&<p className="muted">{t('populationLimitNote')}</p>}
+      <div className="space-y-1 px-1">
+        <ModelNotes patient={state.patient} drug={state.drug} activeDrugs={state.events.map(e=>e.drug)}
+          modelByDrug={state.modelByDrug} prolongedFentanyl={prolongedFentanyl} modelChanges={modelChanges}
+          setModelChanges={setModelChanges} pkOptions={state.pkOptions} setPkOptions={pkOptions=>accept({pkOptions})}
+          legacyNotice={state.legacyNotice} setLegacyNotice={legacyNotice=>accept({legacyNotice})}/>
+        <span className="muted" data-testid="calculation-version">{CALCULATION_VERSION}</span>
+      </div>
       {params?.ke0===0&&<p className="muted">{t('ceUnavailable')}</p>}
       <SimpleGraph key={state.drug} data={data} drug={state.drug} startTime={start} currentMinute={currentMinute} range={{start:state.plotStart,end:state.simDuration}}
         events={state.events} model={model} modelChoice={state.modelByDrug[state.drug]||'auto'}
@@ -189,19 +227,23 @@ export default function App() {
           editingId={editing} editingEvent={editingEvent} editSession={editSession} onApply={edit} onDone={done} t={t}/>
       </SimpleGraph>
       {state.events.some(e=>e.drug===state.drug&&(e.time<state.plotStart||e.time>state.simDuration))&&<p className="muted">{t('simpleOutsideRange')}</p>}
+      {state.events.length>0&&<ComparisonDetails state={state} data={computed.data} t={t}/>}
       <details className="advanced-panel"><summary>{t('simpleDetails')}</summary><div className="advanced-content">
         <button className="quiet-button" onClick={()=>setReferenceOpen(true)}>{t('viewLiteratureLabel')}</button>
         {params&&<dl className="parameter-list">{['V1','V2','V3','Cl','Q2','Q3','ke0'].map(k=><div key={k}><dt>{k}</dt><dd>{Number(params[k]).toPrecision(4)}</dd></div>)}</dl>}
         <div className="advanced-actions"><button className="quiet-button" onClick={exportData}>{t('simpleExport')}</button>
           <label className="quiet-button backup-import">{t('simpleImport')}<input type="file" accept=".json,application/json" aria-label={t('simpleImport')} onChange={importBackup} className="backup-file"/></label>
           <button className="quiet-button" onClick={restoreOriginal}>{t('simpleRestoreOriginal')}</button>
-          <button className="quiet-button" onClick={()=>accept({savedTraces:[...state.savedTraces,{id:newEventId(),name:t('entryDrug'+state.drug,{defaultValue:state.drug})+' · '+model,drug:state.drug,
-            color:DRUG_COLORS[state.drug].ce,calculationVersion:CALCULATION_VERSION,data:structuredClone(data)}]})}>{t('simpleSaveCurve')}</button></div>
-        {!!state.savedTraces.length&&<label><input type="checkbox" checked={showTraces} onChange={e=>setShowTraces(e.target.checked)}/>{t('simpleShowCurves')} ({state.savedTraces.length})</label>}
+          <button className="quiet-button" onClick={()=>saveCurves([model])}>{t('simpleSaveCurve')}</button>
+          {AVAILABLE_MODELS[state.drug].length>1&&<button className="quiet-button" data-testid="compare-all" onClick={()=>saveCurves(AVAILABLE_MODELS[state.drug])}>{t('compareAll')}</button>}
+        </div>
+        {state.savedTraces.some(tr=>tr.calculationVersion!==CALCULATION_VERSION)&&<p className="muted">{t('legacyTracesHidden')}</p>}
+        {!!matchingTraces.length&&<label><input type="checkbox" checked={showTraces} onChange={e=>setShowTraces(e.target.checked)}/>{t('simpleShowCurves')} ({matchingTraces.length})</label>}
+        {visibleTraces.map(tr=><div key={tr.id}><span style={{color:tr.color}}>● </span>{tr.name} <button className="quiet-button" onClick={()=>accept({savedTraces:state.savedTraces.filter(item=>item.id!==tr.id)})}>{t('delete')}</button></div>)}
         {legacyStreams(state.events,state.drug)&&<p>{t('simpleLegacyStreams')}</p>}
         <p className="muted">{t('simpleStorageNote')}</p>
       </div></details>
-      <TherapeuticReferenceModal open={referenceOpen} onClose={()=>setReferenceOpen(false)} drug={state.drug} t={t}/>
+      <TherapeuticReferenceModal patient={state.patient} model={model} open={referenceOpen} onClose={()=>setReferenceOpen(false)} drug={state.drug} t={t}/>
     </main></div>
   </div>;
 }

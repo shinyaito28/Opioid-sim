@@ -37,15 +37,22 @@ export function scheduleEvent(events, event, rateChange = false) {
     throw error;
   }
   const seriesId = event.seriesId || `default:${event.drug}`;
-  const keep = events.filter(e => e.id !== event.id && !(e.type === 'infusion' && e.drug === event.drug &&
-    !e.parallel && e.seriesId === seriesId && e.time === event.time));
+  // Moving or adding a record must never implicitly delete a different ID.
+  if (events.some(e => e.id !== event.id && e.type === 'infusion' && e.drug === event.drug &&
+      !e.parallel && e.seriesId === seriesId && e.time === event.time)) {
+    const error = new RangeError('Another entry exists for this pump at this time');
+    error.code = 'PUMP_TIME_CONFLICT';
+    throw error;
+  }
+  const keep = events.filter(e => e.id !== event.id);
   return finish(normalizeSeries([...keep, { ...event, seriesId }], event.drug, seriesId));
 }
 
 export function preserveEnteredStop(old, event) {
   const result = { ...event };
   if (old?.drug !== event.drug || old?.type !== event.type) {
-    delete result.seriesId; delete result.seriesLimit;
+    delete result.seriesId; delete result.seriesLimit; delete result.seriesLabel;
+    delete result.action; delete result.seriesOrigin; delete result.parallel;
   } else if (old?.isInfinite !== event.isInfinite || old?.duration !== event.duration) {
     delete result.seriesLimit;
   }
