@@ -34,6 +34,7 @@ function Values({state,data,t,drugs}) {
   if(rows.length>1)rows.push(Object.fromEntries(fields.map(k=>[k,rows.reduce((sum,r)=>sum+r[k],0)])));
   return <div className="p-2 text-xs space-y-2">
     <p>{t('clinicalScope')} {t('indexHint')}</p>
+    <p>{t('bandAnalysisNote')}</p>
     <table className="w-full text-right"><thead><tr>
       <th className="text-left">Ce · ng/mL·min</th><th>AUC</th><th>{t('burdenTherapeutic')}</th><th>{t('burdenSupra')}</th>
     </tr></thead><tbody>{rows.map(row=><tr className="border-t" key={row.drug??'sum'}>

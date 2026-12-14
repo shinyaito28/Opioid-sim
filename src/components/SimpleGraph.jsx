@@ -1,34 +1,67 @@
 import { useMemo,useState } from 'react';
-import { LineChart,Line,XAxis,YAxis,CartesianGrid,Tooltip,ResponsiveContainer,ReferenceLine,ReferenceArea } from 'recharts';
+import { LineChart,Line,XAxis,YAxis,CartesianGrid,Tooltip,ResponsiveContainer,ReferenceLine,ReferenceArea,ReferenceDot } from 'recharts';
+import CeReadout from './CeReadout';
+import CeReference from './CeReference';
+import {ceReference,customCeBand} from '../lib/ceReference.js';
+import {ceGuide,formatCe} from '../lib/ceGuide.js';
 import { clockParts } from '../lib/simpleInput.js';
 import { graphContext,graphDisplayRange } from '../lib/graphContext.js';
 import { DRUG_DISPLAY,DRUG_COLORS,AVAILABLE_MODELS } from '../lib/drugs.js';
-import {concentrationBand,suggestedYAxisMax,yAxisSlider,yAxisFromSlider} from '../lib/graphScale.js';
+import {suggestedYAxisMax,yAxisSlider,yAxisFromSlider} from '../lib/graphScale.js';
 import {doseMarkers,eventDescription,markerClock} from '../lib/doseMarkers.js';
 import {describeModel} from '../lib/therapeuticReferences.js';
 import DoseMarkerValues from './DoseMarkerValues';
 import {xAxisSlider,xAxisFromSlider} from '../lib/graphFit.js';
 
-export default function SimpleGraph({data,drug,startTime,currentMinute,range,onRange,showRanges,thresholds,savedTraces,
-  events,model,modelChoice,onModelChoice,patient,onSelectEvent,onFit,children,t}) {
+export default function SimpleGraph({data,drug,startTime,currentMinute,range,onRange,canCompare,bandConfig={},updateBand,savedTraces,
+  events,model,delay,modelChoice,onModelChoice,patient,onSelectEvent,onFit,children,t}) {
   const display=DRUG_DISPLAY[drug]||{unit:'ng/mL',divisor:1},divisor=display.divisor||1,colors=DRUG_COLORS[drug];
   const clock=value=>{const p=clockParts(value,startTime);return p.hour+':'+p.minute;};
   const displayRange=graphDisplayRange(range);
   const xSlider=xAxisSlider(range);
   const context=graphContext({range:displayRange,startTime,currentMinute,events,drug});
   const chartData=useMemo(()=>data.map(p=>({...p,cp:p.cp/divisor,ce:p.ce==null?null:p.ce/divisor})),[data,divisor]);
-  const band=concentrationBand(drug,thresholds,divisor);
-  const automaticMax=useMemo(()=>suggestedYAxisMax([...chartData,...savedTraces.flatMap(trace=>trace.data.map(p=>({ce:(p.ce??p.cp)/divisor})))],
-    showRanges?band:null),[chartData,savedTraces,divisor,showRanges,band?.upper]);
-  const [axisMax,setAxisMax]=useState(null),upper=axisMax??automaticMax,slider=yAxisSlider(automaticMax,axisMax);
-  const clipped=axisMax!==null&&chartData.some(p=>p.time>=displayRange.start&&p.time<=displayRange.end&&(p.cp>upper||p.ce>upper));
+  const [selection,select]=useState('peak'),[ceOnly,setCeOnly]=useState(false);
+  const guide=ceGuide(chartData,displayRange,currentMinute,selection);
+  const mark=guide?.marker;
+  const reference=ceReference(drug,model,patient,delay,bandConfig.endpoint);
+  const band=guide&&canCompare&&bandConfig.open?
+    (reference.study&&!bandConfig.manual?reference.study:customCeBand(bandConfig)):null;
+  const extrapolated=!!band&&band===reference.study&&reference.extrapolated;
+  const selectPoint=event=>{
+    if(!guide)return;
+    const axis=event.currentTarget.querySelector('.recharts-xAxis .recharts-cartesian-axis-line')?.getBoundingClientRect();
+    if(!axis?.width||event.clientX<axis.left||event.clientX>axis.right||event.clientY>axis.top)return;
+    const fraction=(event.clientX-axis.left)/axis.width;
+    select(displayRange.start+fraction*(displayRange.end-displayRange.start));
+  };
+  const stepPoint=event=>{
+    if(!guide||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+    event.preventDefault();
+    const from=mark?.time??displayRange.start;
+    const time=event.key==='Home'?displayRange.start:event.key==='End'?displayRange.end:
+      event.key==='ArrowLeft'?Math.ceil(from)-1:Math.floor(from)+1;
+    select(Math.max(displayRange.start,Math.min(time,displayRange.end)));
+  };
+  const automaticMax=useMemo(()=>{
+    const curves=ceOnly?chartData.filter(p=>p.time>=displayRange.start&&p.time<=displayRange.end)
+      .map(p=>({ce:p.ce})):chartData;
+    const comparisons=savedTraces.flatMap(trace=>trace.data.map(p=>({ce:(p.ce??p.cp)/divisor})));
+    return suggestedYAxisMax([...curves,...comparisons],band);
+  },[chartData,savedTraces,divisor,band?.upper,ceOnly,displayRange.start,displayRange.end]);
+  const [axis,setAxis]=useState(null);
+  const axisKey=[model,delay,band?.label,band?.lower,band?.upper].join('|');
+  const axisMax=axis?.key===axisKey?axis.value:null;
+  const setAxisMax=value=>setAxis({key:axisKey,value});
+  const upper=axisMax??automaticMax,slider=yAxisSlider(automaticMax,axisMax);
+  const clipped=axisMax!==null&&chartData.some(p=>p.time>=displayRange.start&&p.time<=displayRange.end&&((!ceOnly&&p.cp>upper)||p.ce>upper));
   const [chartWidth,setChartWidth]=useState(600),[selectedMarker,setSelectedMarker]=useState(null);
   const markers=doseMarkers(events,drug,displayRange,Math.max(100,chartWidth-64),currentMinute);
   const selected=markers.find(group=>group.events.some(event=>event.id===selectedMarker));
   const markerX=time=>48+(time-displayRange.start)/(displayRange.end-displayRange.start)*Math.max(0,chartWidth-64);
   const selectMarker=group=>{setSelectedMarker(group.events[0].id);const source=events.find(event=>event.id===group.events[0].sourceId);if(source)onSelectEvent?.(source);};
   return <section className="graph-panel" data-testid="simple-graph">
-    <div className="graph-heading"><h2><span className="curve-legend"><i style={{borderColor:colors.cp}}/>Cp</span>
+    <div className="graph-heading"><h2>{!ceOnly&&<span className="curve-legend"><i style={{borderColor:colors.cp}}/>Cp</span>}
       {chartData.some(p=>p.ce!=null)&&<span className="curve-legend"><i style={{borderColor:colors.ce}}/>Ce</span>}</h2><span className="muted">{display.unit}</span></div>
     <div className="graph-model">
       <label>{t('model')} <select aria-label={t('model')} data-testid="graph-model" value={modelChoice} onChange={e=>onModelChoice(e.target.value)}>
@@ -37,15 +70,22 @@ export default function SimpleGraph({data,drug,startTime,currentMinute,range,onR
       </select></label>
       <span className="graph-used-model" data-testid="graph-used-model">{t('graphUsingModel',{model:describeModel(drug,model,patient).name})}</span>
     </div>
+    <CeReadout guide={guide} drug={drug} model={model} delay={delay} startTime={startTime} unit={display.unit}
+      select={select} ceOnly={ceOnly} toggleOnly={()=>{setAxisMax(null);setCeOnly(value=>!value);}} t={t}/>
     {clipped&&<p className="graph-axis-note">{t('graphYClipped',{upper:axisMax,unit:display.unit})}</p>}
-    {showRanges&&band&&<p className="graph-band-note" data-testid="graph-band-note"><i aria-hidden="true"/>{t(band.labelKey,{lower:band.lower,upper:band.upper,unit:display.unit})}</p>}
+    {guide&&canCompare&&<CeReference reference={reference} settings={bandConfig} update={updateBand}
+      band={band} clipped={!!band&&band.upper>upper} unit={display.unit} t={t}/>}
     <div className="graph-context" data-testid="graph-time-context">
       <p className="graph-view">{t('graphView')}: <strong>{context.start}–{context.end}</strong>
         <span> · {t('graphSpan',{minutes:Number(context.spanMinutes.toFixed(2))})}</span></p>
       <p>{t('now')}: {context.now} · {t('graphFirstDose')}: {context.firstDose??'—'}</p>
       <p className="graph-reference" title={t('graphReferenceHelp')}>{t('graphReference')}: {context.reference}</p>
     </div>
-    <div className="graph-canvas"><ResponsiveContainer width="100%" height="100%" onResize={width=>setChartWidth(width)}>
+    {extrapolated&&<div className="band-origin" data-testid="band-origin">
+      <b>{t('bandPediatric')}</b> {t('bandUnscaled')}
+    </div>}
+    <div className="graph-canvas" tabIndex={guide?0:undefined} onClick={selectPoint} onKeyDown={stepPoint}
+      role="group" aria-label={guide?t('ceExplore'):t('ceCpOnly')}><ResponsiveContainer width="100%" height="100%" onResize={width=>setChartWidth(width)}>
       <LineChart data={chartData} margin={{top:12,right:16,bottom:6,left:0}}>
         <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1"/>
         <XAxis dataKey="time" type="number" domain={[displayRange.start,displayRange.end]} allowDataOverflow tickFormatter={clock} tick={{fontSize:12}}/>
@@ -57,15 +97,28 @@ export default function SimpleGraph({data,drug,startTime,currentMinute,range,onR
               const after=chartData.findLast(point=>point.time===item.payload.time);
               if(after)value=after[name==='Cp'?'cp':'ce'];
             }
-            return [value==null?'—':Number(value).toFixed(3)+' '+display.unit,name];
+            return [value==null?'—':formatCe(Number(value))+' '+display.unit,name];
           }}/>
-        {showRanges&&band&&<ReferenceArea y1={band.lower} y2={band.upper} ifOverflow="hidden" fill="#64748b" fillOpacity={0.09}/>}
-        <Line type="linear" dataKey="cp" name="Cp" stroke={colors.cp} strokeWidth={2} dot={false} isAnimationActive={false}/>
-        {chartData.some(p=>p.ce!=null)&&<Line type="linear" dataKey="ce" name="Ce" stroke={colors.ce} strokeWidth={2.5} dot={false} connectNulls={false} isAnimationActive={false}/> }
+        {band&&band.lower<upper&&<ReferenceArea className="ce-band-area" y1={band.lower} y2={Math.min(upper,band.upper)}
+          ifOverflow="hidden" fill="#818cf8" fillOpacity={0.24} stroke="none"
+          label={(Math.min(upper,band.upper)-band.lower)/upper>.16&&chartWidth>=320?
+            {value:t(band.label+(extrapolated?'AdultChart':'Chart')),position:'insideBottomRight',fontSize:11,fontWeight:600,className:'ce-band-label'}:false}/>}
+        {band&&[band.lower,band.upper].map(level=><ReferenceLine key={level} y={level} stroke="#6366f1"
+          strokeWidth={1.4} strokeDasharray="6 3" ifOverflow="discard"/>)}
+        {!ceOnly&&<Line type="linear" dataKey="cp" name="Cp" stroke={colors.cp} strokeWidth={2} dot={false} isAnimationActive={false}/>}
+        {guide&&<Line type="linear" dataKey="ce" name="Ce" stroke={colors.ce} strokeWidth={2.5} dot={false} connectNulls={false} isAnimationActive={false}/> }
         {savedTraces.map(trace=><Line key={trace.id} data={trace.data.map(p=>({...p,cp:p.cp/divisor,ce:p.ce==null?null:p.ce/divisor}))}
           type="linear" dataKey={trace.data.some(p=>p.ce!=null)?"ce":"cp"} name={trace.name} stroke={trace.color} strokeDasharray="5 3" dot={false} isAnimationActive={false}/>)}
+        {!band&&mark&&mark.ce<=upper&&<ReferenceLine y={mark.ce} stroke={colors.ce} strokeDasharray="3 4"
+          label={{value:'Ce '+formatCe(mark.ce),position:mark.time>(displayRange.start+displayRange.end)/2?'insideLeft':'insideRight',
+            dy:mark.ce>upper*.9?12:-10,fill:'currentColor',fontSize:12,fontWeight:600}}/>}
+        {guide?.mode==='picked'&&<ReferenceLine x={mark.time} stroke={colors.ce} strokeDasharray="2 3"/>}
         {currentMinute>=displayRange.start&&currentMinute<=displayRange.end&&<ReferenceLine x={currentMinute} stroke="#64748b" strokeDasharray="4 4"
-          label={{value:t('now'),position:'insideTopRight',fontSize:11,fill:'#64748b'}}/>}
+          label={{value:t('now'),position:currentMinute>(displayRange.start+displayRange.end)/2?'insideTopRight':'insideTopLeft',fontSize:11,fill:'#64748b'}}/>}
+        {guide?.nowVisible&&guide.current.ce>0&&guide.mode!=='now'&&<ReferenceDot x={guide.current.time} y={guide.current.ce}
+          r={4} fill="white" stroke={colors.ce} strokeWidth={2} ifOverflow="discard" isFront/>}
+        {mark&&<ReferenceDot x={mark.time} y={mark.ce} r={5} fill={colors.ce} stroke="white" strokeWidth={1.5}
+          ifOverflow="discard" isFront/>}
       </LineChart>
     </ResponsiveContainer></div>
     {!!markers.length&&<div className="dose-marker-lane" data-testid="dose-marker-lane">

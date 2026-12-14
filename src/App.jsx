@@ -5,7 +5,7 @@ import SimpleDosePanel from './components/SimpleDosePanel';
 import SimpleHistory from './components/SimpleHistory';
 import SimpleGraph from './components/SimpleGraph';
 import TherapeuticReferenceModal from './components/TherapeuticReferenceModal';
-import {THERAPEUTIC_RANGES,getPKParameters,convertToStandardUnit} from './lib/drugs.js';
+import {getPKParameters,convertToStandardUnit} from './lib/drugs.js';
 import {resolveModel,chooseModel,getModelRequirements} from './lib/modelSelection.js';
 import {processEvents,simulateConcentration} from './lib/simulation.js';
 import {validatePatient,validateDuration,newEventId,isValidPatient} from './lib/validation.js';
@@ -53,7 +53,8 @@ export default function App() {
   const [state,setState]=useState(freshCase),[patientDraft,setPatientDraft]=useState(state.patient);
   const [storageReady,setStorageReady]=useState(false),[storageError,setStorageError]=useState(''),[inputError,setInputError]=useState('');
   const [now,setNow]=useState(()=>new Date()),[minute,setMinute]=useState(0),[editing,setEditing]=useState(null),[editSession,setEditSession]=useState(0);
-  const [showRanges,setShowRanges]=useState(false),[referenceOpen,setReferenceOpen]=useState(false),[showTraces,setShowTraces]=useState(false);
+  const [bandSettings,setBandSettings]=useState({});
+  const [referenceOpen,setReferenceOpen]=useState(false),[showTraces,setShowTraces]=useState(false);
   const [currentScenarioId,setCurrentScenarioId]=useState(null),[lastSavedAt,setLastSavedAt]=useState(null),[caseNotice,setCaseNotice]=useState(false);
   const [modelChanges,setModelChanges]=useState([]);
   const [isDark,setIsDark]=useDarkMode();
@@ -67,7 +68,24 @@ export default function App() {
       setStorageReady(true);
     }catch{setStorageError('savedStateInvalid');}
   },[]);
-  useEffect(()=>{const timer=setInterval(()=>setNow(new Date()),60000);return()=>clearInterval(timer);},[]);
+  // Keep the displayed minute current after a suspended tab or installed PWA resumes.
+  useEffect(()=>{
+    let timer;
+    const refresh=()=>{
+      clearTimeout(timer);
+      const date=new Date();
+      setNow(date);
+      timer=setTimeout(refresh,60000-date.getTime()%60000);
+    };
+    refresh();
+    document.addEventListener('visibilitychange',refresh);
+    window.addEventListener('pageshow',refresh);
+    return ()=>{
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange',refresh);
+      window.removeEventListener('pageshow',refresh);
+    };
+  },[]);
   useEffect(()=>{
     if(!storageReady)return;
     try{writeSimpleStorage(localStorage,state);setLastSavedAt(Date.now());setStorageError('');}catch{setStorageError('saveFailed');}
@@ -90,11 +108,18 @@ export default function App() {
         if(changes.length)setModelChanges(changes);
       }
       if(patch.modelByDrug)setModelChanges([]);
+      if(patch.simSettings||JSON.stringify(prev.patient)!==JSON.stringify(next.patient))setBandSettings({});
       history.current.update(next,group);latest.current=next;setState(next);setInputError('');return true;
     }catch(error){setInputError(({RATE_COLLISION:'simpleRateCollision',LEGACY_STREAMS:'simpleLegacyStreams'})[error.code]||'invalidInput');return false;}
   };
   const start=state.simSettings.startTime,model=resolveModel(state.drug,state.patient.age,state.modelByDrug);
   const currentMinute=elapsedMinutes(now,state.simSettings.clockStartDate,start),data=computed.data.get(state.drug)||[],params=computed.params.get(state.drug);
+  // Keep comparison settings local to this case and the selected model/endpoint.
+  const bandKey=[state.drug,model,CE_HALF_LIVES[model]?state.pkOptions.delay:'',
+    hasCoadmin(state.drug)?state.pkOptions.opioidCoadmin:''].join('|');
+  const canCompare=!!params?.ke0&&isValidPatient(patientDraft)&&JSON.stringify(patientDraft)===JSON.stringify(state.patient);
+  const bandConfig=canCompare?(bandSettings[bandKey]||{}):{};
+  const updateBand=patch=>setBandSettings(prev=>({...prev,[bandKey]:{...prev[bandKey],...patch}}));
   const editingEvent=editing==null?null:state.events.find(e=>e.id===editing);
   const done=()=>{setEditing(null);history.current.endGroup();};
   const entryNow=()=>{const s=latest.current,value=elapsedMinutes(new Date(),s.simSettings.clockStartDate,s.simSettings.startTime);
@@ -135,7 +160,10 @@ export default function App() {
     history.current.endGroup();setEditing(e.id);setEditSession(++nextSession.current);};
   const remove=id=>{try{if(accept({events:deleteCondition(latest.current.events,id)}))done();}catch(error){report(error);}};
   const undo=direction=>{setModelChanges([]);done();setCaseNotice(false);setEditSession(++nextSession.current);
-    const s=direction==='undo'?history.current.undo():history.current.redo();latest.current=s;setState(s);setPatientDraft(s.patient);setMinute(s.entryMinute??minute);setInputError('');setCurrentScenarioId(null);};
+    const s=direction==='undo'?history.current.undo():history.current.redo();
+    if(JSON.stringify(s.patient)!==JSON.stringify(state.patient)||JSON.stringify(s.simSettings)!==JSON.stringify(state.simSettings))
+      setBandSettings({});
+    latest.current=s;setState(s);setPatientDraft(s.patient);setMinute(s.entryMinute??minute);setInputError('');setCurrentScenarioId(null);};
   const saveScenario=(id=null,name=null)=>{
     const data=validateSimpleSnapshot(latest.current);delete data.savedScenarios;delete data.savedTraces;
     const entry={id:id??newEventId(),name:name||t('entryDrug'+state.drug,{defaultValue:state.drug})+' '+start,timestamp:Date.now(),data};
@@ -187,7 +215,7 @@ export default function App() {
     }catch{setInputError('invalidInput');}
   };
   return <div className="app-shell">
-    <TopBar t={t} i18n={i18n} showRanges={showRanges} setShowRanges={setShowRanges} patient={patientDraft} setPatient={updatePatient}
+    <TopBar t={t} i18n={i18n} canCompare={canCompare} showRanges={!!bandConfig.open} setShowRanges={open=>updateBand({open})} patient={patientDraft} setPatient={updatePatient}
       onPatientComplete={completePatient} autoFillStats={state.autoFillStats} setAutoFillStats={value=>{
         const patient=value?{...state.patient,...estimateGrowth(state.patient.age,state.patient.gender)}:state.patient;
         if(accept({autoFillStats:value,patient}))setPatientDraft(patient);
@@ -214,14 +242,13 @@ export default function App() {
           legacyNotice={state.legacyNotice} setLegacyNotice={legacyNotice=>accept({legacyNotice})}/>
         <span className="muted" data-testid="calculation-version">{CALCULATION_VERSION}</span>
       </div>
-      {params?.ke0===0&&<p className="muted">{t('ceUnavailable')}</p>}
-      <SimpleGraph key={state.drug} data={data} drug={state.drug} startTime={start} currentMinute={currentMinute} range={{start:state.plotStart,end:state.simDuration}}
+      <SimpleGraph key={state.drug} delay={state.pkOptions.delay} data={data} drug={state.drug} startTime={start} currentMinute={currentMinute} range={{start:state.plotStart,end:state.simDuration}}
         events={state.events} model={model} modelChoice={state.modelByDrug[state.drug]||'auto'}
         onModelChoice={choice=>accept({modelByDrug:chooseModel(state.modelByDrug,state.drug,choice)})}
         onRange={range=>accept({plotStart:range.start,simDuration:range.end,manualRange:true},'range')}
         onFit={()=>{history.current.endGroup();const range=fitGraphRange(latest.current.events,latest.current.drug);
-          accept({plotStart:range.start,simDuration:range.end,manualRange:true});history.current.endGroup();}} showRanges={showRanges}
-        thresholds={{...THERAPEUTIC_RANGES[state.drug],...state.therapeuticOverrides[state.drug]}} savedTraces={visibleTraces}
+          accept({plotStart:range.start,simDuration:range.end,manualRange:true});history.current.endGroup();}}
+        canCompare={canCompare} bandConfig={bandConfig} updateBand={updateBand} savedTraces={visibleTraces}
         patient={state.patient} onSelectEvent={openEdit} t={t}>
         <SimpleHistory events={state.events} drug={state.drug} patient={state.patient} startTime={start} onEdit={openEdit} onDelete={remove}
           editingId={editing} editingEvent={editingEvent} editSession={editSession} onApply={edit} onDone={done} t={t}/>

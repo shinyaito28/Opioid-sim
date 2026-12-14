@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {concentrationBand,suggestedYAxisMax,yAxisSlider,yAxisFromSlider} from '../src/lib/graphScale.js';
-import {THERAPEUTIC_RANGES,DRUG_DISPLAY} from '../src/lib/drugs.js';
+import {suggestedYAxisMax,yAxisSlider,yAxisFromSlider} from '../src/lib/graphScale.js';
 
 test('Auto Y upper limits include curves and the displayed reference band',()=>{
   assert.equal(suggestedYAxisMax([],null),1);
@@ -30,14 +29,4 @@ test('manual limit remains representable when data changes, while a new drug sta
   const auto=yAxisSlider(.5,null);
   assert.equal(auto.value,Math.sqrt(.5));assert.equal(yAxisFromSlider(String(auto.value),auto),.5);
   assert(Number.isFinite(suggestedYAxisMax([{cp:Number.MAX_VALUE,ce:null}],null)));
-});
-
-test('reference bands use the actual configured bounds, units and drug-specific meaning',()=>{
-  assert.deepEqual(concentrationBand('Fentanyl',THERAPEUTIC_RANGES.Fentanyl,1),{lower:.5,upper:2.5,labelKey:'graphBandAnalgesia'});
-  assert.deepEqual(concentrationBand('Hydromorphone',THERAPEUTIC_RANGES.Hydromorphone,1),{lower:4,upper:8,labelKey:'graphBandAnalgesia'});
-  assert.deepEqual(concentrationBand('Propofol',THERAPEUTIC_RANGES.Propofol,DRUG_DISPLAY.Propofol.divisor),{lower:3,upper:5,labelKey:'graphBandPropofol'});
-  assert.deepEqual(concentrationBand('Remimazolam',THERAPEUTIC_RANGES.Remimazolam,DRUG_DISPLAY.Remimazolam.divisor),{lower:.4,upper:.8,labelKey:'graphBandRemimazolam'});
-  for(const drug of ['Ketamine','Dexmedetomidine'])assert.equal(concentrationBand(drug,THERAPEUTIC_RANGES[drug],DRUG_DISPLAY[drug].divisor||1),null);
-  assert.deepEqual(concentrationBand('Fentanyl',{analgesiaMin:1,analgesiaMax:3},1),{lower:1,upper:3,labelKey:'graphBandAnalgesia'});
-  assert.equal(concentrationBand('Fentanyl',{analgesiaMin:3,analgesiaMax:1},1),null);
 });

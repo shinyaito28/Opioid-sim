@@ -4,7 +4,7 @@ import PatientChip from './PatientChip';
 import ScenarioMenu from './ScenarioMenu';
 const useHeaderLayoutEffect=typeof window==='undefined'?useEffect:useLayoutEffect;
 
-export default function TopBar({t,i18n,showRanges,setShowRanges,patient,setPatient,onPatientComplete,autoFillStats,setAutoFillStats,activeParams,
+export default function TopBar({t,i18n,canCompare,showRanges,setShowRanges,patient,setPatient,onPatientComplete,autoFillStats,setAutoFillStats,activeParams,
   savedScenarios,saveScenario,loadScenario,deleteScenario,currentScenarioId,isModified,lastSavedAt,isDark,setIsDark}) {
   const savedLabel=lastSavedAt?new Date(lastSavedAt).toLocaleTimeString(i18n.language,{hour:'2-digit',minute:'2-digit'}):null;
   const header=useRef(null);
@@ -30,7 +30,7 @@ export default function TopBar({t,i18n,showRanges,setShowRanges,patient,setPatie
       </div>
       <button type="button" className="topbar-button icon-button" onClick={()=>setIsDark(value=>!value)} title={t(isDark?'lightMode':'darkMode')}
         aria-label={t(isDark?'lightMode':'darkMode')}>{isDark?<Sun size={18}/>:<Moon size={18}/>}</button>
-      <button type="button" className="topbar-button icon-button" onClick={()=>setShowRanges(!showRanges)} aria-pressed={showRanges}
+      <button type="button" className="topbar-button icon-button" disabled={!canCompare} onClick={()=>setShowRanges(!showRanges)} aria-pressed={showRanges}
         aria-label={t(showRanges?'hideRanges':'showRanges')} title={t(showRanges?'hideRanges':'showRanges')}>{showRanges?<Eye size={18}/>:<EyeOff size={18}/>}</button>
     </div>
   </div></header>;
